@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 
-export type BalloonStyle = 'pastel' | 'bright';
+export type BalloonSet = 'default' | 'svg';
 
 export interface SettingsContextType {
   speedMultiplier: number;
@@ -8,9 +8,9 @@ export interface SettingsContextType {
   getSpeedLabel: (multiplier: number) => string;
   debugMode: boolean;
   setDebugMode: (enabled: boolean) => void;
-  balloonStyle: BalloonStyle;
-  setBalloonStyle: (style: BalloonStyle) => void;
-  getBalloonStyleLabel: (style: BalloonStyle) => string;
+  balloonSet: BalloonSet;
+  setBalloonSet: (set: BalloonSet) => void;
+  getBalloonSetLabel: (set: BalloonSet) => string;
 }
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
@@ -30,6 +30,7 @@ interface SettingsProviderProps {
 export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) => {
   const [speedMultiplier, setSpeedMultiplier] = useState(1.0); // Default normal speed
   const [debugMode, setDebugMode] = useState(false); // Default debug mode off
+  const [balloonSet, setBalloonSet] = useState<BalloonSet>('default'); // Default balloon set
 
   const getSpeedLabel = (multiplier: number): string => {
     if (multiplier <= 0.5) return 'Very Slow';
@@ -40,6 +41,17 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     return 'Ultra Fast';
   };
 
+  const getBalloonSetLabel = (set: BalloonSet): string => {
+    switch (set) {
+      case 'default':
+        return 'Default Balloons';
+      case 'svg':
+        return 'SVG Collection';
+      default:
+        return 'Default Balloons';
+    }
+  };
+
   return (
     <SettingsContext.Provider
       value={{
@@ -48,6 +60,9 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
         getSpeedLabel,
         debugMode,
         setDebugMode,
+        balloonSet,
+        setBalloonSet,
+        getBalloonSetLabel,
       }}
     >
       {children}

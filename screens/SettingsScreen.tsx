@@ -25,7 +25,16 @@ type Props = {
 };
 
 export default function SettingsScreen({ navigation }: Props) {
-  const { speedMultiplier, setSpeedMultiplier, getSpeedLabel, debugMode, setDebugMode } = useSettings();
+  const { 
+    speedMultiplier, 
+    setSpeedMultiplier, 
+    getSpeedLabel, 
+    debugMode, 
+    setDebugMode,
+    balloonSet,
+    setBalloonSet,
+    getBalloonSetLabel
+  } = useSettings();
 
   // Back arrow SVG
   const backArrowSvg = `
@@ -42,6 +51,11 @@ export default function SettingsScreen({ navigation }: Props) {
     { label: 'Fast', value: 1.25 },
     { label: 'Very Fast', value: 1.5 },
     { label: 'Ultra Fast', value: 2.0 },
+  ];
+
+  const balloonSetOptions = [
+    { label: 'Default', value: 'default' as const },
+    { label: 'SVG Collection', value: 'svg' as const },
   ];
 
   return (
@@ -90,6 +104,39 @@ export default function SettingsScreen({ navigation }: Props) {
 
           <Text style={styles.multiplierDisplay}>
             Current: {speedMultiplier.toFixed(1)}x
+          </Text>
+        </View>
+
+        {/* Balloon Set Section */}
+        <View style={styles.settingsCard}>
+          <Text style={styles.settingTitle}>Balloon Set</Text>
+          <Text style={styles.currentSpeed}>{getBalloonSetLabel(balloonSet)}</Text>
+          
+          <View style={styles.presetsContainer}>
+            {balloonSetOptions.map((option) => (
+              <TouchableOpacity
+                key={option.value}
+                style={[
+                  styles.presetButton,
+                  balloonSet === option.value && styles.presetButtonActive
+                ]}
+                onPress={() => setBalloonSet(option.value)}
+              >
+                <Text style={[
+                  styles.presetButtonText,
+                  balloonSet === option.value && styles.presetButtonTextActive
+                ]}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.balloonSetDescription}>
+            {balloonSet === 'default' 
+              ? 'Classic colored balloons with smooth animations' 
+              : 'Beautiful SVG balloons loaded from asset files'
+            }
           </Text>
         </View>
 
@@ -271,6 +318,13 @@ const styles = StyleSheet.create({
     color: '#7F8C8D',
     textAlign: 'center',
     fontStyle: 'italic',
+  },
+  balloonSetDescription: {
+    fontSize: 14,
+    color: '#7F8C8D',
+    textAlign: 'center',
+    fontStyle: 'italic',
+    marginTop: 15,
   },
   description: {
     fontSize: 14,
