@@ -1,44 +1,44 @@
-// Shared level configurations with themes
+// Themed view configurations - different scenic experiences
 export const LEVEL_CONFIGS = {
   1: { 
-    spawnInterval: 2000, 
-    balloonSpeed: 0.8, 
+    spawnInterval: 1800, 
+    balloonSpeed: 1.0, 
     maxBalloons: 50,
     theme: 'Sky Paradise',
     background: require('../assets/images/backgrounds/white-fluffy-clouds.jpg'),
     description: 'Peaceful clouds above',
-    difficulty: 'Easy',
+    difficulty: 'Relaxing',
     emoji: '☁️'
   },
   2: { 
-    spawnInterval: 1500, 
-    balloonSpeed: 1.2, 
+    spawnInterval: 1600, 
+    balloonSpeed: 1.1, 
     maxBalloons: 50,
     theme: 'Desert Adventure', 
     background: require('../assets/images/backgrounds/digital-art-southwest-landscape.jpg'),
     description: 'Southwest canyon views',
-    difficulty: 'Medium',
+    difficulty: 'Scenic',
     emoji: '🏜️'
   },
   3: { 
-    spawnInterval: 1000, 
-    balloonSpeed: 1.6, 
+    spawnInterval: 1700, 
+    balloonSpeed: 1.0, 
     maxBalloons: 50,
-    theme: 'Cosmic Journey',
-    background: require('../assets/images/backgrounds/9470363_4161612.jpg'),
-    description: 'Mystical space adventure',
-    difficulty: 'Hard',
-    emoji: '🌌'
+    theme: 'Castle Lake',
+    background: require('../assets/images/backgrounds/castle-by-lake.jpg'),
+    description: 'Majestic castle by tranquil waters',
+    difficulty: 'Peaceful',
+    emoji: '🏰'
   },
   4: { 
-    spawnInterval: 700, 
-    balloonSpeed: 2.2, 
+    spawnInterval: 1500, 
+    balloonSpeed: 1.2, 
     maxBalloons: 50,
-    theme: 'Sky Paradise Pro',
-    background: require('../assets/images/backgrounds/white-fluffy-clouds.jpg'),
-    description: 'Ultimate cloud challenge',
-    difficulty: 'Expert',
-    emoji: '⚡'
+    theme: 'Starry Night',
+    background: require('../assets/images/backgrounds/starry.jpg'),
+    description: 'Under the cosmic starlight',
+    difficulty: 'Dreamy',
+    emoji: '✨'
   },
 };
 

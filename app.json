@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "balloon-popping-game",
-    "slug": "balloon-popping-game",
-    "version": "1.0.0",
+    "name": "Balloon Saloon",
+    "slug": "balloon-saloon",
+    "version": "0.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "balloonpoppinggame",
+    "scheme": "balloonsaloon",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true
     },
     "android": {
-      "package": "com.balloonpoppinggame.app",
+      "package": "com.balloonsaloon.app",
       "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",

@@ -1,25 +1,23 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Dimensions,
-  StatusBar,
-  TouchableOpacity,
-  Alert,
-  ImageBackground,
-} from 'react-native';
-import * as NavigationBar from 'expo-navigation-bar';
-import { useFocusEffect } from '@react-navigation/native';
+import { RouteProp, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RouteProp } from '@react-navigation/native';
-import * as Haptics from 'expo-haptics';
+import * as NavigationBar from 'expo-navigation-bar';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Dimensions,
+  ImageBackground,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SvgXml } from 'react-native-svg';
 import { RootStackParamList } from '../App';
 import Balloon, { BalloonData, getRandomBalloonColor, getRandomBalloonSVG } from '../components/game/Balloon';
-import SoundManager from '../utils/SoundManager';
-import { LEVEL_CONFIGS } from '../utils/LevelConfig';
-import { SvgXml } from 'react-native-svg';
 import { useSettings } from '../contexts/SettingsContext';
+import { LEVEL_CONFIGS } from '../utils/LevelConfig';
+import SoundManager from '../utils/SoundManager';
 
 const { width, height } = Dimensions.get('window');
 
@@ -36,12 +34,14 @@ export default function GameScreen({ navigation, route }: Props) {
   const { level } = route.params;
   const { debugMode } = useSettings();
   const [balloons, setBalloons] = useState<BalloonData[]>([]);
-  const [gameActive, setGameActive] = useState(true);
+  const [gameActive, setGameActive] = useState(false); // Start as false during countdown
   const [isPaused, setIsPaused] = useState(false);
   const [poppedCount, setPoppedCount] = useState(0); // Track popped balloons
   const [spawnedCount, setSpawnedCount] = useState(0); // Track total spawned balloons for debug
+  const [countdown, setCountdown] = useState(3); // Countdown state
+  const [showCountdown, setShowCountdown] = useState(true); // Show countdown overlay
   
-  const spawnTimer = useRef<NodeJS.Timeout>();
+  const spawnTimer = useRef<NodeJS.Timeout | null>(null);
   const balloonIdCounter = useRef(0);
 
   const levelConfig = LEVEL_CONFIGS[level as keyof typeof LEVEL_CONFIGS] || LEVEL_CONFIGS[1];
@@ -63,12 +63,30 @@ export default function GameScreen({ navigation, route }: Props) {
   useEffect(() => {
     // Initialize sound manager
     SoundManager.initialize();
-    startGame();
+    startCountdown();
 
     return () => {
       cleanup();
     };
   }, []);
+
+  const startCountdown = () => {
+    setCountdown(3);
+    setShowCountdown(true);
+    setGameActive(false);
+    
+    const countdownInterval = setInterval(() => {
+      setCountdown(prev => {
+        if (prev <= 1) {
+          clearInterval(countdownInterval);
+          setShowCountdown(false);
+          startGame();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
 
   const startGame = () => {
     setGameActive(true);
@@ -119,15 +137,21 @@ export default function GameScreen({ navigation, route }: Props) {
   };
 
 
-  const createNewBalloon = (): BalloonData => {
+  const createNewBalloon = (isBonus: boolean = false): BalloonData => {
     balloonIdCounter.current += 1;
     const minY = 100;
     const maxY = height - 200;
     
-    // Base balloon size with 10% variation (±5%) - 10% larger overall
-    const baseSize = 88; // Increased from 80 to 88 (10% larger)
-    const sizeVariation = baseSize * 0.1; // 10% of base size
-    const balloonSize = baseSize + (Math.random() - 0.5) * sizeVariation; // 83.6-92.4 pixels
+    let balloonSize;
+    if (isBonus) {
+      // Bonus balloons are significantly larger (50% bigger than base)
+      balloonSize = 132; // 88 * 1.5 = 132 pixels
+    } else {
+      // Base balloon size with 10% variation (±5%) - 10% larger overall
+      const baseSize = 88; // Increased from 80 to 88 (10% larger)
+      const sizeVariation = baseSize * 0.1; // 10% of base size
+      balloonSize = baseSize + (Math.random() - 0.5) * sizeVariation; // 83.6-92.4 pixels
+    }
 
     const newBalloon = {
       id: `balloon_${balloonIdCounter.current}`,
@@ -140,8 +164,31 @@ export default function GameScreen({ navigation, route }: Props) {
       createdAt: Date.now(), // Add timestamp
     };
     
-    console.log('Creating new balloon:', newBalloon);
+    // console.log('Creating new balloon:', newBalloon, isBonus ? '(BONUS!)' : '');
     return newBalloon;
+  };
+
+  const spawnBonusBigBalloon = () => {
+    // Create a special big bonus balloon
+    const bonusBalloon = createNewBalloon(true);
+    
+    // Position it in the middle height area for better visibility
+    const midHeight = height / 2;
+    bonusBalloon.y = midHeight + (Math.random() - 0.5) * 150; // ±75px from center
+    
+    // Make it move slightly slower than regular balloons for easier targeting
+    bonusBalloon.speed = bonusBalloon.speed * 0.8;
+    
+    console.log('Spawning bonus big balloon:', bonusBalloon);
+    
+    // Add the bonus balloon to the existing balloons
+    setBalloons(currentBalloons => {
+      // Don't count against max balloon limit for bonus balloons
+      return [...currentBalloons, bonusBalloon];
+    });
+    
+    // Increment spawned count for debug tracking
+    setSpawnedCount(prev => prev + 1);
   };
 
   const handleBalloonPop = useCallback(async (balloonId: string) => {
@@ -151,7 +198,17 @@ export default function GameScreen({ navigation, route }: Props) {
     const poppedBalloon = balloons.find(balloon => balloon.id === balloonId);
 
     // Increment popped count
-    setPoppedCount(prev => prev + 1);
+    setPoppedCount(prev => {
+      const newCount = prev + 1;
+      
+      // Check if we've reached a milestone of 20 balloons
+      if (newCount % 20 === 0) {
+        console.log(`Milestone reached! ${newCount} balloons popped. Spawning bonus big balloon.`);
+        spawnBonusBigBalloon();
+      }
+      
+      return newCount;
+    });
 
     // Remove the popped balloon
     setBalloons(currentBalloons => 
@@ -171,7 +228,8 @@ export default function GameScreen({ navigation, route }: Props) {
     balloonIdCounter.current = 0;
     setPoppedCount(0); // Reset popped count on restart
     setSpawnedCount(0); // Reset spawned count on restart
-    startGame();
+    cleanup(); // Clean up existing timers
+    startCountdown(); // Start with countdown again
   };
 
   const togglePause = () => {
@@ -204,7 +262,7 @@ export default function GameScreen({ navigation, route }: Props) {
           const shouldKeep = balloonRightEdge > -50; // 50px margin to ensure it's completely gone
           
           if (!shouldKeep) {
-            console.log(`Cleaning up balloon ${balloon.id}, moved to x: ${currentX}, right edge: ${balloonRightEdge}`);
+            // console.log(`Cleaning up balloon ${balloon.id}, moved to x: ${currentX}, right edge: ${balloonRightEdge}`);
           }
           
           return shouldKeep;
@@ -221,9 +279,8 @@ export default function GameScreen({ navigation, route }: Props) {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const getDifficultyName = (level: number): string => {
-    const names = { 1: 'Easy', 2: 'Medium', 3: 'Hard', 4: 'Expert' };
-    return names[level as keyof typeof names] || 'Easy';
+  const getViewName = (level: number): string => {
+    return levelConfig.difficulty || 'Relaxing';
   };
 
   // Back arrow SVG
@@ -239,12 +296,12 @@ export default function GameScreen({ navigation, route }: Props) {
       source={levelConfig.background} 
       style={styles.container}
       resizeMode="cover"
+      imageStyle={{ opacity: 1 }} // Ensure background is fully loaded
     >
       <StatusBar hidden />
       
       {/* Game area - balloons render here */}
       <View style={styles.gameArea}>
-        {console.log(`GameScreen rendering ${balloons.length} balloons:`, balloons.map(b => ({id: b.id, x: b.x, y: b.y})))}
         {balloons.map((balloon) => (
           <Balloon
             key={balloon.id}
@@ -280,6 +337,15 @@ export default function GameScreen({ navigation, route }: Props) {
           )}
         </View>
       </View>
+
+      {/* Countdown overlay */}
+      {showCountdown && (
+        <View style={styles.countdownOverlay}>
+          <Text style={styles.countdownText}>{countdown}</Text>
+          <Text style={styles.countdownLabelText}>Get Ready!</Text>
+          <Text style={styles.countdownThemeText}>{levelConfig.theme}</Text>
+        </View>
+      )}
 
       {/* Pause overlay */}
       {isPaused && (
@@ -360,6 +426,43 @@ const styles = StyleSheet.create({
   gameArea: {
     flex: 1,
     position: 'relative',
+  },
+  countdownOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000,
+  },
+  countdownText: {
+    fontSize: 120,
+    fontWeight: 'bold',
+    color: '#FFD700', // Gold color
+    textAlign: 'center',
+    textShadowColor: '#000',
+    textShadowOffset: { width: 3, height: 3 },
+    textShadowRadius: 6,
+  },
+  countdownLabelText: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#FFF',
+    textAlign: 'center',
+    marginTop: 10,
+    textShadowColor: '#000',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
+  },
+  countdownThemeText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#BDC3C7',
+    textAlign: 'center',
+    marginTop: 10,
   },
   pauseOverlay: {
     position: 'absolute',
