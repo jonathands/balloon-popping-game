@@ -108,6 +108,7 @@ export default function GameScreen({ navigation, route }: Props) {
   const cleanup = () => {
     if (spawnTimer.current) {
       clearInterval(spawnTimer.current);
+      spawnTimer.current = null;
     }
     SoundManager.cleanup();
   };
@@ -120,15 +121,14 @@ export default function GameScreen({ navigation, route }: Props) {
     });
     
     const spawnBalloon = () => {
+      if (!gameActive || isPaused) return; // Don't spawn when game is not active
+      
       setBalloons(currentBalloons => {
-        console.log('Spawn check - Current balloons:', currentBalloons.length, 'Max:', levelConfig.maxBalloons);
         if (currentBalloons.length < levelConfig.maxBalloons) {
           const newBalloon = createNewBalloon();
-          console.log('Adding new balloon:', newBalloon);
           setSpawnedCount(prev => prev + 1); // Increment spawned counter
           return [...currentBalloons, newBalloon];
         }
-        console.log('Max balloons reached, not spawning');
         return currentBalloons;
       });
     };
@@ -137,10 +137,10 @@ export default function GameScreen({ navigation, route }: Props) {
   };
 
 
-  const createNewBalloon = (isBonus: boolean = false): BalloonData => {
+  const createNewBalloon = useCallback((isBonus: boolean = false): BalloonData => {
     balloonIdCounter.current += 1;
-    const minY = 100;
-    const maxY = height - 200;
+    const minY = height * 0.1; // Avoid top 10% of screen
+    const maxY = height - 50; // Keep small bottom margin
     
     let balloonSize;
     if (isBonus) {
@@ -166,9 +166,11 @@ export default function GameScreen({ navigation, route }: Props) {
     
     // console.log('Creating new balloon:', newBalloon, isBonus ? '(BONUS!)' : '');
     return newBalloon;
-  };
+  }, [levelConfig.balloonSpeed]);
 
   const spawnBonusBigBalloon = () => {
+    if (!gameActive || isPaused) return; // Don't spawn bonus balloons when game is not active
+    
     // Create a special big bonus balloon
     const bonusBalloon = createNewBalloon(true);
     
@@ -195,33 +197,56 @@ export default function GameScreen({ navigation, route }: Props) {
     if (!gameActive || isPaused) return;
 
     // Find the popped balloon to get its size for sound effect
-    const poppedBalloon = balloons.find(balloon => balloon.id === balloonId);
-
-    // Increment popped count
-    setPoppedCount(prev => {
-      const newCount = prev + 1;
-      
-      // Check if we've reached a milestone of 20 balloons
-      if (newCount % 20 === 0) {
-        console.log(`Milestone reached! ${newCount} balloons popped. Spawning bonus big balloon.`);
-        spawnBonusBigBalloon();
+    let poppedBalloonSize: number | undefined;
+    
+    // Remove the popped balloon and immediately replace it if needed
+    setBalloons(currentBalloons => {
+      const balloonIndex = currentBalloons.findIndex(balloon => balloon.id === balloonId);
+      if (balloonIndex !== -1) {
+        poppedBalloonSize = currentBalloons[balloonIndex].size;
+        
+        // Create new array without the popped balloon
+        const updatedBalloons = [...currentBalloons.slice(0, balloonIndex), ...currentBalloons.slice(balloonIndex + 1)];
+        
+        // Immediately add a replacement balloon if we're below the max count
+        if (updatedBalloons.length < levelConfig.maxBalloons) {
+          const newBalloon = createNewBalloon();
+          console.log('Spawned replacement balloon:', newBalloon.id);
+          setSpawnedCount(prev => prev + 1);
+          return [...updatedBalloons, newBalloon];
+        }
+        
+        return updatedBalloons;
       }
-      
-      return newCount;
+      return currentBalloons;
     });
+    
+    // Only update count if we actually found and removed a balloon
+    if (poppedBalloonSize !== undefined) {
+      // Increment popped count
+      setPoppedCount(prev => {
+        const newCount = prev + 1;
+        
+        // Check if we've reached a milestone of 20 balloons
+        if (newCount % 20 === 0) {
+          console.log(`Milestone reached! ${newCount} balloons popped. Spawning bonus big balloon.`);
+          // Use setTimeout to avoid blocking the main thread
+          setTimeout(() => spawnBonusBigBalloon(), 0);
+        }
+        
+        return newCount;
+      });
 
-    // Remove the popped balloon
-    setBalloons(currentBalloons => 
-      currentBalloons.filter(balloon => balloon.id !== balloonId)
-    );
-
-    // Play pop sound based on balloon size and haptic feedback
-    try {
-      await SoundManager.playPopSound(poppedBalloon?.size);
-    } catch (error) {
-      console.log('Error with feedback:', error);
+      // Play pop sound based on balloon size and haptic feedback (non-blocking)
+      try {
+        SoundManager.playPopSound(poppedBalloonSize).catch(error => {
+          console.log('Error with feedback:', error);
+        });
+      } catch (error) {
+        console.log('Error with feedback:', error);
+      }
     }
-  }, [gameActive, isPaused, balloons]);
+  }, [gameActive, isPaused, levelConfig.maxBalloons, createNewBalloon]);
 
   const restartGame = () => {
     setBalloons([]);
@@ -230,6 +255,28 @@ export default function GameScreen({ navigation, route }: Props) {
     setSpawnedCount(0); // Reset spawned count on restart
     cleanup(); // Clean up existing timers
     startCountdown(); // Start with countdown again
+  };
+
+  const spawnFiveBalloons = () => {
+    if (!gameActive || isPaused) return; // Only spawn when game is active
+    
+    setBalloons(currentBalloons => {
+      const newBalloons = [];
+      
+      // Create 5 new balloons
+      for (let i = 0; i < 5; i++) {
+        const newBalloon = createNewBalloon();
+        // Space them out horizontally so they don't overlap
+        newBalloon.x = width + 40 + (i * 100); // Each balloon 100px apart
+        newBalloons.push(newBalloon);
+      }
+      
+      console.log('Spawned 5 new balloons via counter tap');
+      setSpawnedCount(prev => prev + 5); // Update spawned count
+      
+      // Add the new balloons to existing ones (don't enforce max limit for manual spawns)
+      return [...currentBalloons, ...newBalloons];
+    });
   };
 
   const togglePause = () => {
@@ -250,28 +297,30 @@ export default function GameScreen({ navigation, route }: Props) {
   // Clean up balloons that have moved completely off-screen on the left side
   useEffect(() => {
     const cleanupTimer = setInterval(() => {
-      setBalloons(currentBalloons => 
-        currentBalloons.filter(balloon => {
-          // Calculate how far left the balloon has moved based on its age and speed
-          const balloonAge = Date.now() - balloon.createdAt;
-          const distanceMoved = (balloonAge / 1000) * Math.abs(balloon.speed || 50); // pixels per second
-          const currentX = balloon.x - distanceMoved;
+      if (gameActive && !isPaused) { // Only cleanup when game is active
+        setBalloons(currentBalloons => {
+          const now = Date.now();
+          const filtered = currentBalloons.filter(balloon => {
+            // Calculate how far left the balloon has moved based on its age and speed
+            const balloonAge = now - balloon.createdAt;
+            const distanceMoved = (balloonAge / 1000) * Math.abs(balloon.speed || 50); // pixels per second
+            const currentX = balloon.x - distanceMoved;
+            
+            // Keep balloon if it's still visible (right edge is still on screen)
+            const balloonRightEdge = currentX + balloon.size;
+            const shouldKeep = balloonRightEdge > -50; // 50px margin to ensure it's completely gone
+            
+            return shouldKeep;
+          });
           
-          // Keep balloon if it's still visible (right edge is still on screen)
-          const balloonRightEdge = currentX + balloon.size;
-          const shouldKeep = balloonRightEdge > -50; // 50px margin to ensure it's completely gone
-          
-          if (!shouldKeep) {
-            // console.log(`Cleaning up balloon ${balloon.id}, moved to x: ${currentX}, right edge: ${balloonRightEdge}`);
-          }
-          
-          return shouldKeep;
-        })
-      );
-    }, 1000); // Check every second for more responsive cleanup
+          // Only update if there's actually a change to reduce unnecessary re-renders
+          return filtered.length !== currentBalloons.length ? filtered : currentBalloons;
+        });
+      }
+    }, 2000); // Reduced frequency to every 2 seconds to improve performance
 
     return () => clearInterval(cleanupTimer);
-  }, []);
+  }, [gameActive, isPaused]);
 
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -318,7 +367,7 @@ export default function GameScreen({ navigation, route }: Props) {
         </TouchableOpacity>
         
         <View style={styles.countersContainer}>
-          <TouchableOpacity style={styles.balloonCountButton} onPress={restartGame}>
+          <TouchableOpacity style={styles.balloonCountButton} onPress={spawnFiveBalloons}>
             <Text style={styles.balloonCountText}>🎈 {poppedCount}</Text>
           </TouchableOpacity>
           

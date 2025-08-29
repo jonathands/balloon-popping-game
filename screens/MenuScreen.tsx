@@ -1,5 +1,5 @@
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -15,6 +15,7 @@ import PagerView from 'react-native-pager-view';
 import { SvgXml } from 'react-native-svg';
 import { RootStackParamList } from '../App';
 import { LEVEL_CONFIGS } from '../utils/LevelConfig';
+import SoundManager from '../utils/SoundManager';
 
 type MenuScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -43,10 +44,14 @@ const ITEM_SPACING = 0; // No spacing for single card view
 
 export default function MenuScreen({ navigation }: Props) {
   const [selectedViewIndex, setSelectedViewIndex] = useState(0);
+  const [iconTapCount, setIconTapCount] = useState(0);
+  const [iconVisible, setIconVisible] = useState(true);
   const pagerRef = useRef<PagerView>(null);
+  const tapTimer = useRef<NodeJS.Timeout | null>(null);
   const iconFloatAnim = useRef(new Animated.Value(0)).current;
   const iconScaleAnim = useRef(new Animated.Value(1)).current;
   const iconRotateAnim = useRef(new Animated.Value(0)).current;
+  const iconPopAnim = useRef(new Animated.Value(1)).current;
   const titleShimmerAnim = useRef(new Animated.Value(0)).current;
   const titleScaleAnim = useRef(new Animated.Value(1)).current;
 
@@ -63,14 +68,14 @@ export default function MenuScreen({ navigation }: Props) {
   const leftArrow = `
     <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
       <path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6 1.41-1.41Z" 
-            fill="white" stroke="none"/>
+            fill="black" stroke="none"/>
     </svg>
   `;
 
   const rightArrow = `
     <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
       <path d="M8.59 16.59L13.17 12L8.59 7.41L10 6l6 6-6 6-1.41-1.41Z" 
-            fill="white" stroke="none"/>
+            fill="black" stroke="none"/>
     </svg>
   `;
 
@@ -85,6 +90,81 @@ export default function MenuScreen({ navigation }: Props) {
   const handleViewPress = (index: number, viewId: number) => {
     // Directly start the game when a level is pressed
     handleStartGame(viewId);
+  };
+
+  // Initialize SoundManager when component mounts
+  useEffect(() => {
+    SoundManager.initialize();
+    
+    return () => {
+      if (tapTimer.current) {
+        clearTimeout(tapTimer.current);
+      }
+    };
+  }, []);
+
+  // Triple-tap handler for app icon
+  const handleIconTap = async () => {
+    const newTapCount = iconTapCount + 1;
+    setIconTapCount(newTapCount);
+    
+    // Clear existing timer
+    if (tapTimer.current) {
+      clearTimeout(tapTimer.current);
+    }
+    
+    // If we've reached 3 taps, play sound and hide icon
+    if (newTapCount === 3) {
+      // Reset tap count immediately
+      setIconTapCount(0);
+      
+      // Play random pop sound
+      try {
+        await SoundManager.playPopSound();
+      } catch (error) {
+        console.log('Error playing pop sound:', error);
+      }
+      
+      // Start pop animation
+      Animated.sequence([
+        Animated.timing(iconPopAnim, {
+          toValue: 1.5,
+          duration: 100,
+          useNativeDriver: true,
+        }),
+        Animated.timing(iconPopAnim, {
+          toValue: 0,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        // Reset animation value and show icon again after 3 seconds
+        setTimeout(() => {
+          // Start the pop-in animation
+          iconPopAnim.setValue(0);
+          setIconVisible(true);
+          
+          // Animate the icon growing back from the middle
+          Animated.sequence([
+            Animated.timing(iconPopAnim, {
+              toValue: 1.2,
+              duration: 200,
+              useNativeDriver: true,
+            }),
+            Animated.timing(iconPopAnim, {
+              toValue: 1,
+              duration: 150,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        }, 3000);
+      });
+    } else {
+      // Set a timer to reset tap count after 1 second if no more taps
+      tapTimer.current = setTimeout(() => {
+        setIconTapCount(0);
+      }, 1000);
+    }
   };
 
   // App icon animation effect
@@ -209,28 +289,38 @@ export default function MenuScreen({ navigation }: Props) {
       
       {/* Title */}
       <View style={styles.titleContainer}>
-        <Animated.View
-          style={[
-            styles.animatedIconContainer,
-            {
-              transform: [
-                { translateY: iconFloatAnim },
-                { scale: iconScaleAnim },
-                { rotate: iconRotateAnim.interpolate({
-                    inputRange: [-1, 0, 1],
-                    outputRange: ['-8deg', '0deg', '8deg']
-                  })
-                }
-              ]
-            }
-          ]}
-        >
-          <Image 
-            source={require('../assets/images/icon.png')} 
-            style={styles.appIcon}
-            resizeMode="contain"
-          />
-        </Animated.View>
+        <View style={styles.iconContainerSpace}>
+          {iconVisible && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleIconTap}
+              style={styles.iconTouchableContainer}
+            >
+              <Animated.View
+                style={[
+                  styles.animatedIconContainer,
+                  {
+                    transform: [
+                      { translateY: iconFloatAnim },
+                      { scale: Animated.multiply(iconScaleAnim, iconPopAnim) },
+                      { rotate: iconRotateAnim.interpolate({
+                          inputRange: [-1, 0, 1],
+                          outputRange: ['-8deg', '0deg', '8deg']
+                        })
+                      }
+                    ]
+                  }
+                ]}
+              >
+                <Image 
+                  source={require('../assets/images/icon.png')} 
+                  style={styles.appIcon}
+                  resizeMode="contain"
+                />
+              </Animated.View>
+            </TouchableOpacity>
+          )}
+        </View>
         <Animated.View
           style={{
             transform: [{ scale: titleScaleAnim }],
@@ -245,11 +335,9 @@ export default function MenuScreen({ navigation }: Props) {
         <Text style={styles.description}>Tap the balloons as they float by!</Text>
       </View>
 
-      {/* View Selection Carousel */}
       <View style={styles.carouselContainer}>
         <Text style={styles.levelsTitle}>Choose Your World:</Text>
         
-        {/* Navigation Container with Arrows and Carousel */}
         <View style={styles.navigationContainer}>
           {/* Left Arrow */}
           <TouchableOpacity 
@@ -271,10 +359,7 @@ export default function MenuScreen({ navigation }: Props) {
           {views.map((view, index) => (
             <View key={view.id} style={styles.carouselItem}>
               <TouchableOpacity
-                style={[
-                  styles.carouselItemContent,
-                  selectedViewIndex === index && styles.selectedCarouselItemContent
-                ]}
+                style={styles.carouselItemContent}
                 onPress={() => handleViewPress(index, view.id)}
                 activeOpacity={0.8}
               >
@@ -287,21 +372,16 @@ export default function MenuScreen({ navigation }: Props) {
                   <View style={styles.levelOverlay}>
                     <View style={styles.levelContent}>
                       <Text style={styles.levelEmoji}>{view.emoji}</Text>
-                      <Text style={[
-                        styles.levelName,
-                        selectedViewIndex === index && styles.selectedLevelText
-                      ]}>
+                      <Text style={styles.levelName}>
                         {view.name}
                       </Text>
                       <Text style={[
-                        styles.levelTheme,
-                        selectedViewIndex === index && styles.selectedLevelTheme
+                        styles.levelTheme
                       ]}>
                         {view.theme}
                       </Text>
                       <Text style={[
-                        styles.levelDescription,
-                        selectedViewIndex === index && styles.selectedLevelDescription
+                        styles.levelDescription
                       ]}>
                         {view.description}
                       </Text>
@@ -324,18 +404,7 @@ export default function MenuScreen({ navigation }: Props) {
         
         </View>
 
-        {/* View Indicators */}
-        <View style={styles.indicatorContainer}>
-          {views.map((_, index) => (
-            <View
-              key={index}
-              style={[
-                styles.indicator,
-                selectedViewIndex === index && styles.activeIndicator
-              ]}
-            />
-          ))}
-        </View>
+
       </View>
 
     </ImageBackground>
@@ -355,6 +424,21 @@ const styles = StyleSheet.create({
     marginBottom: 50,
   },
   animatedIconContainer: {
+    marginBottom: 10,
+  },
+  iconTouchableContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  iconContainerSpace: {
+    height: 190, // 180px icon + 10px margin
+    width: 180,
+    position: 'relative',
     marginBottom: 10,
   },
   appIcon: {
@@ -379,7 +463,7 @@ const styles = StyleSheet.create({
   levelsTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#2C3E50',
+    color: '#333',
     textAlign: 'center',
     marginBottom: 20,
     width: '100%',
@@ -390,7 +474,7 @@ const styles = StyleSheet.create({
   },
   levelBackgroundImage: {
     width: '100%',
-    minHeight: 96, // 20% taller than original 80
+    minHeight: 96, 
     justifyContent: 'center',
   },
   levelBackgroundImageStyle: {
@@ -416,9 +500,6 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 1, height: 1 },
     textShadowRadius: 2,
   },
-  selectedLevelText: {
-    color: '#FFD700', // Gold color for selected
-  },
   levelTheme: {
     fontSize: 13,
     fontWeight: '600',
@@ -428,9 +509,6 @@ const styles = StyleSheet.create({
     textShadowRadius: 1,
     marginTop: 2,
   },
-  selectedLevelTheme: {
-    color: '#FFD700',
-  },
   levelDescription: {
     fontSize: 12,
     color: '#D5DBDB',
@@ -439,9 +517,6 @@ const styles = StyleSheet.create({
     textShadowRadius: 1,
     marginTop: 2,
     fontStyle: 'italic',
-  },
-  selectedLevelDescription: {
-    color: '#FFD700',
   },
   levelSpeed: {
     fontSize: 12,
@@ -456,17 +531,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 40,
     right: 20,
-backgroundColor: 'transparent',
+    backgroundColor: 'transparent',
     width: 50,
     height: 50,
     borderRadius: 25,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
-    elevation: 5,
     zIndex: 10,
   },
   settingsButtonText: {
@@ -498,56 +568,20 @@ backgroundColor: 'transparent',
   carouselItem: {
     width: width,
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
   carouselItemContent: {
-    width: ITEM_WIDTH,
+    width: width/1.65,
     borderRadius: 15,
     borderWidth: 3,
     borderColor: 'rgba(255, 255, 255, 0.3)',
     overflow: 'hidden',
-    alignSelf: 'center',
-  },
-  selectedCarouselItemContent: {
-    borderColor: '#FF6B6B',
-    shadowColor: '#FF6B6B',
+    alignItems: 'flex-start',
+
+    shadowColor: '#aaa',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.5,
     shadowRadius: 8,
     elevation: 8,
-  },
-  selectedCarouselItem: {
-    borderColor: '#FF6B6B',
-    shadowColor: '#FF6B6B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    elevation: 8,
-    transform: [{ scale: 1.0 }], // Keep consistent size for single card view
-  },
-  indicatorContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 15,
-    marginBottom: 25,
-  },
-  indicator: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.5)',
-    marginHorizontal: 4,
-  },
-  activeIndicator: {
-    backgroundColor: '#FF6B6B',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    shadowColor: '#FF6B6B',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
-    elevation: 2,
   },
 });

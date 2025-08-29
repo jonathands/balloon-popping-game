@@ -3,7 +3,7 @@ export const LEVEL_CONFIGS = {
   1: { 
     spawnInterval: 1800, 
     balloonSpeed: 1.0, 
-    maxBalloons: 50,
+    maxBalloons: 25,
     theme: 'Sky Paradise',
     background: require('../assets/images/backgrounds/white-fluffy-clouds.jpg'),
     description: 'Peaceful clouds above',
@@ -13,7 +13,7 @@ export const LEVEL_CONFIGS = {
   2: { 
     spawnInterval: 1600, 
     balloonSpeed: 1.1, 
-    maxBalloons: 50,
+    maxBalloons: 25,
     theme: 'Desert Adventure', 
     background: require('../assets/images/backgrounds/digital-art-southwest-landscape.jpg'),
     description: 'Southwest canyon views',
