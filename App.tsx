@@ -11,7 +11,7 @@ import { LEVEL_CONFIGS } from './utils/LevelConfig';
 
 export type RootStackParamList = {
   Menu: undefined;
-  Game: { level: number };
+  Game: { level: number; mode: 'free' | 'competitive' };
   Settings: undefined;
 };
 

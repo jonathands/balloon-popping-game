@@ -14,7 +14,7 @@ import {
 import PagerView from 'react-native-pager-view';
 import { SvgXml } from 'react-native-svg';
 import { RootStackParamList } from '../App';
-import { LEVEL_CONFIGS } from '../utils/LevelConfig';
+import { LEVEL_CONFIGS, GAME_MODE_CONFIGS, GameMode } from '../utils/LevelConfig';
 import SoundManager from '../utils/SoundManager';
 
 type MenuScreenNavigationProp = NativeStackNavigationProp<
@@ -44,6 +44,7 @@ const ITEM_SPACING = 0; // No spacing for single card view
 
 export default function MenuScreen({ navigation }: Props) {
   const [selectedViewIndex, setSelectedViewIndex] = useState(0);
+  const [selectedMode, setSelectedMode] = useState<GameMode>('free');
   const [iconTapCount, setIconTapCount] = useState(0);
   const [iconVisible, setIconVisible] = useState(true);
   const pagerRef = useRef<PagerView>(null);
@@ -79,8 +80,8 @@ export default function MenuScreen({ navigation }: Props) {
     </svg>
   `;
 
-  const handleStartGame = (viewId: number) => {
-    navigation.navigate('Game', { level: viewId });
+  const handleStartGame = (viewId: number, mode: 'free' | 'competitive' = 'free') => {
+    navigation.navigate('Game', { level: viewId, mode });
   };
 
   const handleSettings = () => {
@@ -88,8 +89,16 @@ export default function MenuScreen({ navigation }: Props) {
   };
 
   const handleViewPress = (index: number, viewId: number) => {
-    // Directly start the game when a level is pressed
-    handleStartGame(viewId);
+    // Just select the view, don't start game yet
+    setSelectedViewIndex(index);
+    if (pagerRef.current) {
+      pagerRef.current.setPage(index);
+    }
+  };
+  
+  const handleStartButtonPress = () => {
+    const selectedView = views[selectedViewIndex];
+    handleStartGame(selectedView.id, selectedMode);
   };
 
   // Initialize SoundManager when component mounts
@@ -335,6 +344,37 @@ export default function MenuScreen({ navigation }: Props) {
         <Text style={styles.description}>Tap the balloons as they float by!</Text>
       </View>
 
+      {/* Game Mode Selection */}
+      <View style={styles.modeSelectionContainer}>
+        <Text style={styles.modeTitle}>Game Mode:</Text>
+        <View style={styles.modeButtons}>
+          {Object.entries(GAME_MODE_CONFIGS).map(([key, config]) => (
+            <TouchableOpacity
+              key={key}
+              style={[
+                styles.modeButton,
+                selectedMode === key && styles.selectedModeButton
+              ]}
+              onPress={() => setSelectedMode(key as GameMode)}
+            >
+              <Text style={styles.modeIcon}>{config.icon}</Text>
+              <Text style={[
+                styles.modeButtonText,
+                selectedMode === key && styles.selectedModeButtonText
+              ]}>
+                {config.name}
+              </Text>
+              <Text style={[
+                styles.modeDescription,
+                selectedMode === key && styles.selectedModeDescription
+              ]}>
+                {config.description}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
       <View style={styles.carouselContainer}>
         <Text style={styles.levelsTitle}>Choose Your World:</Text>
         
@@ -359,7 +399,10 @@ export default function MenuScreen({ navigation }: Props) {
           {views.map((view, index) => (
             <View key={view.id} style={styles.carouselItem}>
               <TouchableOpacity
-                style={styles.carouselItemContent}
+                style={[
+                  styles.carouselItemContent,
+                  selectedViewIndex === index && styles.selectedLevelCard
+                ]}
                 onPress={() => handleViewPress(index, view.id)}
                 activeOpacity={0.8}
               >
@@ -403,6 +446,11 @@ export default function MenuScreen({ navigation }: Props) {
         </TouchableOpacity>
         
         </View>
+        
+        {/* Start Button */}
+        <TouchableOpacity style={styles.startButton} onPress={handleStartButtonPress}>
+          <Text style={styles.startButtonText}>Start!</Text>
+        </TouchableOpacity>
 
 
       </View>
@@ -583,5 +631,93 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 8,
     elevation: 8,
+  },
+  modeSelectionContainer: {
+    alignItems: 'center',
+    marginBottom: 30,
+    width: '100%',
+  },
+  modeTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#333',
+    textAlign: 'center',
+    marginBottom: 15,
+    textShadowColor: '#FFF',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 2,
+  },
+  modeButtons: {
+    flexDirection: 'row',
+    gap: 15,
+    justifyContent: 'center',
+  },
+  modeButton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+    alignItems: 'center',
+    minWidth: 90,
+  },
+  selectedModeButton: {
+    backgroundColor: 'rgba(135, 206, 235, 0.8)',
+    borderColor: '#FFF',
+  },
+  modeIcon: {
+    fontSize: 24,
+    marginBottom: 5,
+  },
+  modeButtonText: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#333',
+    textAlign: 'center',
+    marginBottom: 2,
+  },
+  selectedModeButtonText: {
+    color: '#FFF',
+  },
+  modeDescription: {
+    fontSize: 8,
+    color: '#666',
+    textAlign: 'center',
+    lineHeight: 10,
+  },
+  selectedModeDescription: {
+    color: '#F0F8FF',
+  },
+  selectedLevelCard: {
+    borderColor: '#FFD700',
+    borderWidth: 4,
+    shadowColor: '#FFD700',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 10,
+    elevation: 12,
+  },
+  startButton: {
+    backgroundColor: '#27AE60',
+    paddingHorizontal: 40,
+    paddingVertical: 15,
+    borderRadius: 25,
+    marginTop: 20,
+    marginBottom: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 8,
+  },
+  startButtonText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#FFF',
+    textAlign: 'center',
+    textShadowColor: '#000',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 2,
   },
 });

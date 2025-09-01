@@ -16,7 +16,7 @@ import { SvgXml } from 'react-native-svg';
 import { RootStackParamList } from '../App';
 import Balloon, { BalloonData, getRandomBalloonColor, getRandomBalloonSVG } from '../components/game/Balloon';
 import { useSettings } from '../contexts/SettingsContext';
-import { LEVEL_CONFIGS } from '../utils/LevelConfig';
+import { LEVEL_CONFIGS, GAME_MODE_CONFIGS, GameMode } from '../utils/LevelConfig';
 import SoundManager from '../utils/SoundManager';
 
 const { width, height } = Dimensions.get('window');
@@ -31,7 +31,7 @@ type Props = {
 
 
 export default function GameScreen({ navigation, route }: Props) {
-  const { level } = route.params;
+  const { level, mode = 'free' } = route.params;
   const { debugMode } = useSettings();
   const [balloons, setBalloons] = useState<BalloonData[]>([]);
   const [gameActive, setGameActive] = useState(false); // Start as false during countdown
@@ -40,11 +40,17 @@ export default function GameScreen({ navigation, route }: Props) {
   const [spawnedCount, setSpawnedCount] = useState(0); // Track total spawned balloons for debug
   const [countdown, setCountdown] = useState(3); // Countdown state
   const [showCountdown, setShowCountdown] = useState(true); // Show countdown overlay
+  const [gameTimer, setGameTimer] = useState(0); // Game timer for competitive mode
+  const [gameEnded, setGameEnded] = useState(false); // Track if game has ended
+  const [gameSpeedMultiplier, setGameSpeedMultiplier] = useState(1); // Game acceleration multiplier
+  const [missedBalloons, setMissedBalloons] = useState(0); // Track missed balloons in competitive mode
   
   const spawnTimer = useRef<NodeJS.Timeout | null>(null);
+  const gameTimerRef = useRef<NodeJS.Timeout | null>(null);
   const balloonIdCounter = useRef(0);
 
   const levelConfig = LEVEL_CONFIGS[level as keyof typeof LEVEL_CONFIGS] || LEVEL_CONFIGS[1];
+  const modeConfig = GAME_MODE_CONFIGS[mode as keyof typeof GAME_MODE_CONFIGS];
 
   // Hide OS UI when screen is focused
   useFocusEffect(
@@ -91,13 +97,22 @@ export default function GameScreen({ navigation, route }: Props) {
   const startGame = () => {
     setGameActive(true);
     setIsPaused(false);
+    setGameEnded(false);
     
-    // Spawn 5 initial balloons immediately
+    // Start timer for competitive mode
+    if (mode === 'competitive') {
+      setGameTimer(modeConfig.gameDuration || 60);
+      startGameTimer();
+    }
+    
+    // Spawn initial balloons immediately (maxBalloons from config)
     const initialBalloons: BalloonData[] = [];
-    for (let i = 0; i < 5; i++) {
+    const startOffset = mode === 'competitive' ? 10 : 40; // Closer start in competitive mode
+    
+    for (let i = 0; i < levelConfig.maxBalloons; i++) {
       const balloon = createNewBalloon();
       // Spread initial balloons across different starting positions
-      balloon.x = width + balloon.size + (i * 120); // Space them out horizontally
+      balloon.x = width + startOffset + balloon.size + (i * 120); // Space them out horizontally
       initialBalloons.push(balloon);
     }
     setBalloons(initialBalloons);
@@ -105,17 +120,61 @@ export default function GameScreen({ navigation, route }: Props) {
     startSpawning();
   };
 
+  const startGameTimer = () => {
+    gameTimerRef.current = setInterval(() => {
+      setGameTimer(prevTime => {
+        if (prevTime <= 1) {
+          endGame();
+          return 0;
+        }
+        return prevTime - 1;
+      });
+    }, 1000);
+  };
+
+  const endGame = () => {
+    setGameActive(false);
+    setGameEnded(true);
+    cleanup();
+  };
+
+  const penalizeMissedBalloon = () => {
+    if (mode === 'competitive' && gameActive) {
+      setMissedBalloons(prev => prev + 1);
+      // Reduce timer by 1 second for missed balloon
+      setGameTimer(prevTimer => {
+        const newTimer = Math.max(0, prevTimer - 1);
+        if (newTimer === 0) {
+          endGame();
+        }
+        return newTimer;
+      });
+      console.log('Balloon missed! Timer reduced by 1 second');
+    }
+  };
+
   const cleanup = () => {
     if (spawnTimer.current) {
       clearInterval(spawnTimer.current);
       spawnTimer.current = null;
     }
+    if (gameTimerRef.current) {
+      clearInterval(gameTimerRef.current);
+      gameTimerRef.current = null;
+    }
     SoundManager.cleanup();
   };
 
   const startSpawning = () => {
+    // Use faster spawn interval for competitive mode
+    const spawnInterval = mode === 'competitive' 
+      ? Math.floor(levelConfig.spawnInterval * 0.7) // 30% faster in competitive mode
+      : levelConfig.spawnInterval;
+    
     console.log('Starting balloon spawning with config:', {
-      spawnInterval: levelConfig.spawnInterval,
+      mode,
+      spawnInterval,
+      originalInterval: levelConfig.spawnInterval,
       maxBalloons: levelConfig.maxBalloons,
       balloonSpeed: levelConfig.balloonSpeed
     });
@@ -133,19 +192,19 @@ export default function GameScreen({ navigation, route }: Props) {
       });
     };
 
-    spawnTimer.current = setInterval(spawnBalloon, levelConfig.spawnInterval);
+    spawnTimer.current = setInterval(spawnBalloon, spawnInterval);
   };
 
 
-  const createNewBalloon = useCallback((isBonus: boolean = false): BalloonData => {
+  const createNewBalloon = useCallback((bonusMultiplier: number = 1): BalloonData => {
     balloonIdCounter.current += 1;
     const minY = height * 0.1; // Avoid top 10% of screen
     const maxY = height - 50; // Keep small bottom margin
     
     let balloonSize;
-    if (isBonus) {
-      // Bonus balloons are significantly larger (50% bigger than base)
-      balloonSize = 132; // 88 * 1.5 = 132 pixels
+    if (bonusMultiplier > 1) {
+      // Bonus balloons based on multiplier
+      balloonSize = 88 * bonusMultiplier;
     } else {
       // Base balloon size with 10% variation (±5%) - 10% larger overall
       const baseSize = 88; // Increased from 80 to 88 (10% larger)
@@ -153,26 +212,32 @@ export default function GameScreen({ navigation, route }: Props) {
       balloonSize = baseSize + (Math.random() - 0.5) * sizeVariation; // 83.6-92.4 pixels
     }
 
+    const baseSpeed = levelConfig.balloonSpeed + Math.random() * 0.5;
+    const acceleratedSpeed = baseSpeed * gameSpeedMultiplier; // Apply acceleration multiplier
+    
+    // Start balloons closer to screen edge in competitive mode for more action
+    const startX = mode === 'competitive' ? width + 10 : width + 40; // Closer in competitive mode
+    
     const newBalloon = {
       id: `balloon_${balloonIdCounter.current}`,
-      x: width + 40, // Start 40px outside the right edge of the screen
+      x: startX,
       y: minY + Math.random() * (maxY - minY),
       color: getRandomBalloonColor(),
-      speed: -(levelConfig.balloonSpeed + Math.random() * 0.5), // Negative speed to move left
+      speed: -acceleratedSpeed, // Negative speed to move left, with acceleration
       size: balloonSize,
       svgIndex: getRandomBalloonSVG(), // Random SVG balloon design
       createdAt: Date.now(), // Add timestamp
     };
     
-    // console.log('Creating new balloon:', newBalloon, isBonus ? '(BONUS!)' : '');
+    // console.log('Creating new balloon:', newBalloon, bonusMultiplier > 1 ? `(BONUS ${bonusMultiplier}x!)` : '');
     return newBalloon;
-  }, [levelConfig.balloonSpeed]);
+  }, [levelConfig.balloonSpeed, gameSpeedMultiplier, mode]);
 
-  const spawnBonusBigBalloon = () => {
-    if (!gameActive || isPaused) return; // Don't spawn bonus balloons when game is not active
+  const spawnBonusBalloon = (multiplier: number = 2) => {
+    if (!gameActive || isPaused || mode !== 'free') return; // Only spawn bonus balloons in free mode
     
-    // Create a special big bonus balloon
-    const bonusBalloon = createNewBalloon(true);
+    // Create a special bonus balloon with size multiplier
+    const bonusBalloon = createNewBalloon(multiplier);
     
     // Position it in the middle height area for better visibility
     const midHeight = height / 2;
@@ -181,7 +246,7 @@ export default function GameScreen({ navigation, route }: Props) {
     // Make it move slightly slower than regular balloons for easier targeting
     bonusBalloon.speed = bonusBalloon.speed * 0.8;
     
-    console.log('Spawning bonus big balloon:', bonusBalloon);
+    console.log(`Spawning bonus balloon (${multiplier}x):`, bonusBalloon);
     
     // Add the bonus balloon to the existing balloons
     setBalloons(currentBalloons => {
@@ -199,7 +264,7 @@ export default function GameScreen({ navigation, route }: Props) {
     // Find the popped balloon to get its size for sound effect
     let poppedBalloonSize: number | undefined;
     
-    // Remove the popped balloon and immediately replace it if needed
+    // Remove the popped balloon and maintain minimum balloon count
     setBalloons(currentBalloons => {
       const balloonIndex = currentBalloons.findIndex(balloon => balloon.id === balloonId);
       if (balloonIndex !== -1) {
@@ -208,10 +273,12 @@ export default function GameScreen({ navigation, route }: Props) {
         // Create new array without the popped balloon
         const updatedBalloons = [...currentBalloons.slice(0, balloonIndex), ...currentBalloons.slice(balloonIndex + 1)];
         
-        // Immediately add a replacement balloon if we're below the max count
-        if (updatedBalloons.length < levelConfig.maxBalloons) {
+        // Always add a replacement balloon if we're below the minimum of 5
+        // or if we're below max and have room for more
+        const minBalloons = levelConfig.minBalloons || 5;
+        if (updatedBalloons.length < minBalloons || updatedBalloons.length < levelConfig.maxBalloons) {
           const newBalloon = createNewBalloon();
-          console.log('Spawned replacement balloon:', newBalloon.id);
+          console.log('Spawned replacement balloon:', newBalloon.id, `(${updatedBalloons.length + 1}/${levelConfig.maxBalloons} balloons)`);
           setSpawnedCount(prev => prev + 1);
           return [...updatedBalloons, newBalloon];
         }
@@ -227,11 +294,33 @@ export default function GameScreen({ navigation, route }: Props) {
       setPoppedCount(prev => {
         const newCount = prev + 1;
         
-        // Check if we've reached a milestone of 20 balloons
-        if (newCount % 20 === 0) {
-          console.log(`Milestone reached! ${newCount} balloons popped. Spawning bonus big balloon.`);
+        // Check for bonus balloon milestones in free mode
+        if (mode === 'free' && modeConfig.bonusBalloonMilestones.includes(newCount)) {
+          const multiplier = modeConfig.bonusBalloonSizes[newCount as keyof typeof modeConfig.bonusBalloonSizes] || 2;
+          console.log(`Milestone reached! ${newCount} balloons popped. Spawning ${multiplier}x bonus balloon.`);
           // Use setTimeout to avoid blocking the main thread
-          setTimeout(() => spawnBonusBigBalloon(), 0);
+          setTimeout(() => spawnBonusBalloon(multiplier), 0);
+        }
+        
+        // Competitive mode bonuses and penalties
+        if (mode === 'competitive') {
+          // Increase game speed every 10 balloons
+          if (newCount % 10 === 0) {
+            setGameSpeedMultiplier(prevMultiplier => {
+              const newMultiplier = prevMultiplier * 1.1; // 10% increase
+              console.log(`Speed increased! ${newCount} balloons popped. Speed multiplier: ${newMultiplier.toFixed(2)}x`);
+              return newMultiplier;
+            });
+          }
+          
+          // Add 10 seconds every 20 balloons
+          if (newCount % 20 === 0) {
+            setGameTimer(prevTimer => {
+              const newTimer = prevTimer + 10;
+              console.log(`Time bonus! ${newCount} balloons popped. Added 10 seconds. Timer: ${newTimer}s`);
+              return newTimer;
+            });
+          }
         }
         
         return newCount;
@@ -253,6 +342,10 @@ export default function GameScreen({ navigation, route }: Props) {
     balloonIdCounter.current = 0;
     setPoppedCount(0); // Reset popped count on restart
     setSpawnedCount(0); // Reset spawned count on restart
+    setGameTimer(modeConfig.gameDuration || 60); // Reset timer for competitive mode
+    setGameEnded(false);
+    setGameSpeedMultiplier(1); // Reset speed multiplier
+    setMissedBalloons(0); // Reset missed balloons count
     cleanup(); // Clean up existing timers
     startCountdown(); // Start with countdown again
   };
@@ -300,7 +393,9 @@ export default function GameScreen({ navigation, route }: Props) {
       if (gameActive && !isPaused) { // Only cleanup when game is active
         setBalloons(currentBalloons => {
           const now = Date.now();
-          const filtered = currentBalloons.filter(balloon => {
+          let missedCount = 0;
+          
+          let filtered = currentBalloons.filter(balloon => {
             // Calculate how far left the balloon has moved based on its age and speed
             const balloonAge = now - balloon.createdAt;
             const distanceMoved = (balloonAge / 1000) * Math.abs(balloon.speed || 50); // pixels per second
@@ -310,8 +405,39 @@ export default function GameScreen({ navigation, route }: Props) {
             const balloonRightEdge = currentX + balloon.size;
             const shouldKeep = balloonRightEdge > -50; // 50px margin to ensure it's completely gone
             
+            // Count missed balloons in competitive mode
+            if (!shouldKeep && mode === 'competitive') {
+              missedCount++;
+            }
+            
             return shouldKeep;
           });
+          
+          // Apply penalty for each missed balloon in competitive mode
+          if (missedCount > 0 && mode === 'competitive') {
+            console.log(`${missedCount} balloon(s) missed! Reducing timer by ${missedCount} second(s)`);
+            for (let i = 0; i < missedCount; i++) {
+              setTimeout(() => penalizeMissedBalloon(), i * 50); // Stagger the penalties slightly
+            }
+          }
+          
+          // If balloons were removed and we're below minimum, add replacement balloons
+          const minBalloons = levelConfig.minBalloons || 5;
+          const balloonsRemoved = currentBalloons.length - filtered.length;
+          
+          if (balloonsRemoved > 0 && filtered.length < minBalloons) {
+            const balloonsToAdd = Math.min(minBalloons - filtered.length, levelConfig.maxBalloons - filtered.length);
+            
+            for (let i = 0; i < balloonsToAdd; i++) {
+              const newBalloon = createNewBalloon();
+              filtered.push(newBalloon);
+              setSpawnedCount(prev => prev + 1);
+            }
+            
+            if (balloonsToAdd > 0) {
+              console.log(`Added ${balloonsToAdd} balloons to maintain minimum (${filtered.length}/${levelConfig.maxBalloons} total)`);
+            }
+          }
           
           // Only update if there's actually a change to reduce unnecessary re-renders
           return filtered.length !== currentBalloons.length ? filtered : currentBalloons;
@@ -320,7 +446,7 @@ export default function GameScreen({ navigation, route }: Props) {
     }, 2000); // Reduced frequency to every 2 seconds to improve performance
 
     return () => clearInterval(cleanupTimer);
-  }, [gameActive, isPaused]);
+  }, [gameActive, isPaused, createNewBalloon, levelConfig.minBalloons, levelConfig.maxBalloons]);
 
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -367,6 +493,13 @@ export default function GameScreen({ navigation, route }: Props) {
         </TouchableOpacity>
         
         <View style={styles.countersContainer}>
+          {/* Show timer in competitive mode */}
+          {mode === 'competitive' && (
+            <View style={styles.timerContainer}>
+              <Text style={styles.timerText}>⏱️ {formatTime(gameTimer)}</Text>
+            </View>
+          )}
+          
           <TouchableOpacity style={styles.balloonCountButton} onPress={spawnFiveBalloons}>
             <Text style={styles.balloonCountText}>🎈 {poppedCount}</Text>
           </TouchableOpacity>
@@ -384,6 +517,20 @@ export default function GameScreen({ navigation, route }: Props) {
               <Text style={styles.debugCountText}>🎯 {balloons.length}/{levelConfig.maxBalloons}</Text>
             </TouchableOpacity>
           )}
+          
+          {/* Debug: Show speed multiplier in competitive mode - only if debug mode is enabled */}
+          {debugMode && mode === 'competitive' && (
+            <TouchableOpacity style={styles.debugCountButton}>
+              <Text style={styles.debugCountText}>⚡ {gameSpeedMultiplier.toFixed(2)}x</Text>
+            </TouchableOpacity>
+          )}
+          
+          {/* Debug: Show missed balloons in competitive mode - only if debug mode is enabled */}
+          {debugMode && mode === 'competitive' && (
+            <TouchableOpacity style={styles.debugCountButton}>
+              <Text style={styles.debugCountText}>💔 {missedBalloons}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -396,8 +543,26 @@ export default function GameScreen({ navigation, route }: Props) {
         </View>
       )}
 
+      {/* Game ended overlay for competitive mode */}
+      {gameEnded && mode === 'competitive' && (
+        <View style={styles.gameEndOverlay}>
+          <Text style={styles.gameEndTitle}>Time's Up!</Text>
+          <Text style={styles.gameEndScore}>Final Score: {poppedCount}</Text>
+          <Text style={styles.gameEndStats}>Balloons Missed: {missedBalloons}</Text>
+          <Text style={styles.gameEndStats}>Final Speed: {gameSpeedMultiplier.toFixed(2)}x</Text>
+          <View style={styles.gameEndButtons}>
+            <TouchableOpacity style={styles.playAgainButton} onPress={restartGame}>
+              <Text style={styles.playAgainButtonText}>Play Again</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.menuButton} onPress={() => navigation.navigate('Menu')}>
+              <Text style={styles.menuButtonText}>Menu</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {/* Pause overlay */}
-      {isPaused && (
+      {isPaused && !gameEnded && (
         <View style={styles.pauseOverlay}>
           <Text style={styles.pauseText}>PAUSED</Text>
           <Text style={styles.pauseThemeText}>{levelConfig.theme}</Text>
@@ -543,6 +708,80 @@ const styles = StyleSheet.create({
     borderRadius: 25,
   },
   resumeButtonText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#FFF',
+  },
+  timerContainer: {
+    backgroundColor: 'rgba(255, 0, 0, 0.7)',
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  timerText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  gameEndOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000,
+  },
+  gameEndTitle: {
+    fontSize: 48,
+    fontWeight: 'bold',
+    color: '#FFD700',
+    marginBottom: 20,
+    textAlign: 'center',
+    textShadowColor: '#000',
+    textShadowOffset: { width: 2, height: 2 },
+    textShadowRadius: 4,
+  },
+  gameEndScore: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#FFF',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  gameEndStats: {
+    fontSize: 16,
+    color: '#BDC3C7',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  gameEndButtons: {
+    flexDirection: 'row',
+    gap: 20,
+    marginTop: 20,
+  },
+  playAgainButton: {
+    backgroundColor: '#27AE60',
+    paddingHorizontal: 30,
+    paddingVertical: 15,
+    borderRadius: 25,
+  },
+  playAgainButtonText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#FFF',
+  },
+  menuButton: {
+    backgroundColor: '#34495E',
+    paddingHorizontal: 30,
+    paddingVertical: 15,
+    borderRadius: 25,
+  },
+  menuButtonText: {
     fontSize: 18,
     fontWeight: 'bold',
     color: '#FFF',
